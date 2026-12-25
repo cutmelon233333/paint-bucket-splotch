@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# Local database (auto-created by app.py)
+paint_bucket.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Environment / IDE / OS
+.env
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

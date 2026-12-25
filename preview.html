@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Paint Bucket · Splotch (preview)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="static/styles.css?v=7">
+
+<script>
+/* ============================================================
+ * preview.html mock — intercepts fetch() for /api/creations* and
+ * stores everything in localStorage. Lets you run the entire UI
+ * without launching the Flask backend.
+ * ============================================================ */
+(function () {
+  const LS_KEY = "paint_bucket_creations";
+  const load = () => { try { return JSON.parse(localStorage.getItem(LS_KEY) || "[]"); } catch { return []; } };
+  const save = (arr) => localStorage.setItem(LS_KEY, JSON.stringify(arr));
+  const nowIso = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
+
+  const realFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const url = typeof input === "string" ? input : input.url;
+    const method = (init && init.method) || "GET";
+
+    if (url === "/api/creations" && method === "GET") {
+      const items = load().map(({ svg, ...rest }) => rest);
+      items.sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+      return Promise.resolve(new Response(JSON.stringify(items), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+
+    if (url === "/api/creations" && method === "POST") {
+      const body = init.body ? JSON.parse(init.body) : {};
+      const items = load();
+      const id = items.length ? Math.max(...items.map((x) => x.id)) + 1 : 1;
+      const created_at = nowIso();
+      const item = {
+        id,
+        title: (body.title || "Untitled").trim().slice(0, 120),
+        template_id: body.template_id || "paint-bucket",
+        svg: body.svg || "",
+        thumbnail: body.thumbnail || null,
+        palette_id: body.palette_id || "v13",
+        region_count: +body.region_count || 0,
+        created_at, updated_at: created_at,
+      };
+      items.push(item);
+      save(items);
+      return Promise.resolve(new Response(JSON.stringify({ id, title: item.title, created_at }), { status: 201, headers: { "Content-Type": "application/json" } }));
+    }
+
+    const mPatch = url.match(/^\/api\/creations\/(\d+)$/);
+    if (mPatch && method === "PATCH") {
+      const cid = +mPatch[1];
+      const body = init.body ? JSON.parse(init.body) : {};
+      const items = load();
+      const idx = items.findIndex((x) => x.id === cid);
+      if (idx >= 0 && body.title) {
+        items[idx].title = body.title.trim().slice(0, 120);
+        items[idx].updated_at = nowIso();
+        save(items);
+      }
+      return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+
+    if (mPatch && method === "DELETE") {
+      const cid = +mPatch[1];
+      save(load().filter((x) => x.id !== cid));
+      return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+
+    const mDl = url.match(/^\/api\/creations\/(\d+)\/download$/);
+    if (mDl && method === "GET") {
+      const cid = +mDl[1];
+      const item = load().find((x) => x.id === cid);
+      if (!item) return Promise.resolve(new Response("not found", { status: 404 }));
+      const svg = '<?xml version="1.0" encoding="UTF-8"?>\n' + item.svg;
+      const blob = new Blob([svg], { type: "image/svg+xml" });
+      // For window.open(), we redirect to a blob URL via a tiny shim
+      const url2 = URL.createObjectURL(blob);
+      setTimeout(() => { const a = document.createElement("a"); a.href = url2; a.download = (item.title || "paint-bucket") + ".svg"; a.click(); URL.revokeObjectURL(url2); }, 0);
+      return Promise.resolve(new Response(blob, { status: 200 }));
+    }
+
+    if (url === "/api/creations/export-all") {
+      // Fall back to client-side JSZip
+      return Promise.resolve(new Response("server-export unavailable in preview", { status: 501 }));
+    }
+
+    return realFetch(input, init);
+  };
+
+  // Also override window.open for the download path in preview mode
+  const realOpen = window.open.bind(window);
+  window.open = function (url, target) {
+    const m = (typeof url === "string") && url.match(/^\/api\/creations\/(\d+)\/download$/);
+    if (m) { fetch(url); return null; }
+    return realOpen(url, target);
+  };
+})();
+</script>
+</head>
+<body>
+
+<div class="page-stack">
+  <div class="page page--home-in" id="homePage">
+    <div class="home-screen" data-screen-label="01 Home">
+      <div class="home-grain"></div>
+      <div class="home-content">
+        <div class="home-left">
+          <div class="home-eyebrow">a tiny coloring studio · preview build</div>
+          <h1 class="home-title"><span class="title-word">Splotch</span></h1>
+          <p class="home-tag">
+            Drop an SVG. Click any closed region. <em>Fill it.</em><br/>
+            (Preview mode: gallery is stored in your browser's localStorage.)
+          </p>
+          <button class="home-cta" id="homeCtaBtn" type="button">
+            <span>Open the studio</span>
+            <span class="cta-arrow" aria-hidden="true">→</span>
+          </button>
+          <div class="home-meta">
+            <div class="meta-row"><span class="meta-dot" style="background:#F2A6A6"></span><span>Drop any SVG line-art</span></div>
+            <div class="meta-row"><span class="meta-dot" style="background:#A8C9DD"></span><span>v13 raster flood-fill</span></div>
+            <div class="meta-row"><span class="meta-dot" style="background:#B7D9B1"></span><span>Save to localStorage gallery</span></div>
+          </div>
+        </div>
+        <div class="home-right">
+          <div class="demo-card">
+            <div class="demo-card-bar">
+              <span class="demo-dot"></span><span class="demo-dot"></span><span class="demo-dot"></span>
+              <span class="demo-card-title">demo.svg</span>
+            </div>
+            <div class="demo-card-body">
+              <svg viewBox="0 0 200 200" class="demo-svg" id="homeDemoSvg"></svg>
+              <div class="demo-palette" id="homeDemoPalette"></div>
+            </div>
+          </div>
+          <div class="demo-caption"><span class="demo-caption-line"></span><span>watch it paint itself</span></div>
+        </div>
+      </div>
+      <div class="home-footer">
+        <span>preview · localStorage</span>
+        <span class="home-footer-spacer"></span>
+        <span>no backend needed</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="page page--studio-out" id="studioPage">
+    <div class="studio-screen" data-screen-label="02 Studio">
+      <header class="studio-top">
+        <button class="back-btn" id="studioBackBtn" type="button" title="Back to home"><span aria-hidden="true">←</span> home</button>
+        <div class="studio-title">
+          <span class="studio-title-yap">Splotch</span>
+          <span class="studio-title-sep">·</span>
+          <span class="studio-title-tpl">Paint Bucket v13 (preview)</span>
+        </div>
+        <div class="studio-top-actions">
+          <button id="labelToggleBtn" class="ghost-btn active" type="button" title="Labels">🏷</button>
+          <button id="zoomInBtn"      class="ghost-btn" type="button" title="Zoom in">+</button>
+          <button id="zoomOutBtn"     class="ghost-btn" type="button" title="Zoom out">−</button>
+          <button id="rotateLeftBtn"  class="ghost-btn" type="button" title="Rotate left">↺</button>
+          <button id="rotateRightBtn" class="ghost-btn" type="button" title="Rotate right">↻</button>
+          <button id="flipHBtn"       class="ghost-btn" type="button" title="Flip horizontally">⟷</button>
+          <button id="flipVBtn"       class="ghost-btn" type="button" title="Flip vertically">↕</button>
+          <button id="openGalleryBtn" class="ghost-btn" type="button" title="Gallery">□</button>
+          <button id="resetBtn"  class="secondary-btn danger" type="button">Reset</button>
+          <button id="copyBtn"   class="secondary-btn" type="button">📋 Copy</button>
+          <button id="exportSvgBtn" class="secondary-btn" type="button">SVG</button>
+          <button id="saveToGalleryBtn" class="secondary-btn" type="button">💾 Save</button>
+          <button id="exportPngBtn" class="primary-btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 V15"/><path d="M7 11 L12 16 L17 11"/><path d="M5 19 H19"/></svg>
+            PNG
+          </button>
+        </div>
+      </header>
+
+      <div class="studio-body">
+        <aside class="drawboard">
+          <div class="db-section">
+            <div class="db-label">file</div>
+            <button class="db-upload-btn" type="button" onclick="document.getElementById('fileInput').click()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19 V8"/><path d="M7 12 L12 7 L17 12"/><path d="M5 5 H19"/></svg>
+              <span>Load SVG file</span>
+            </button>
+            <input type="file" id="fileInput" accept=".svg,image/svg+xml" style="display:none">
+          </div>
+          <div class="db-divider"></div>
+          <div class="db-section">
+            <div class="db-label">paint mode</div>
+            <div class="db-tool-row">
+              <button id="paintRegionBtn" class="tool-btn tool-btn--on active" type="button">
+                <span class="tool-btn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13 L11 5 L19 13 L13 19 Z"/><path d="M5 13 L13 19"/><circle cx="20" cy="17" r="2" fill="currentColor" stroke="none"/></svg></span>
+                <span class="tool-btn-label">region</span>
+              </button>
+              <button id="paintBorderBtn" class="tool-btn" type="button">
+                <span class="tool-btn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 C4 7 8 4 12 4 C16 4 20 7 20 12 C20 17 16 20 12 20 C8 20 4 17 4 12 Z"/><path d="M9 12 H15"/></svg></span>
+                <span class="tool-btn-label">border</span>
+              </button>
+            </div>
+            <button id="blueOuterBtn" class="secondary-btn" type="button" style="justify-content:center">Test outer-bg blue</button>
+            <div class="paint-hint">Region：點封閉區域填色 · Border：改線稿色</div>
+          </div>
+          <div class="db-divider"></div>
+          <div class="db-section">
+            <div class="db-label-row">
+              <span class="db-label">color</span>
+              <span class="db-palette-name">paint bucket</span>
+            </div>
+            <div class="active-plate">
+              <div class="plate-swatch" id="plateSwatchPreview" style="background:#ff8800"><span class="plate-pin"></span></div>
+              <div class="plate-meta">
+                <div class="plate-hex" id="plateHex">#FF8800</div>
+                <div class="plate-color-row">
+                  <input type="color" id="paintColorInput" value="#ff8800">
+                  <span class="db-palette-name">native picker</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="db-divider"></div>
+          <div class="db-section">
+            <div class="db-label">colors found</div>
+            <div class="color-grid" id="colorGrid"><div class="empty-msg">upload an svg first</div></div>
+          </div>
+          <div class="db-divider"></div>
+          <div class="db-section">
+            <div class="db-label">fill regions</div>
+            <div class="area-grid" id="areaGrid"><div class="empty-msg">upload an svg first</div></div>
+          </div>
+        </aside>
+
+        <main class="studio-canvas">
+          <div class="canvas-frame">
+            <div id="stageWrap" class="stage-wrap">
+              <div class="empty-state">
+                <strong>Drop SVG file here</strong>
+                <div>會把線稿當 border，偵測 outer-bg / inner-region</div>
+                <button class="primary-btn empty-cta" type="button" onclick="document.getElementById('fileInput').click()">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19 V8"/><path d="M7 12 L12 7 L17 12"/><path d="M5 5 H19"/></svg>
+                  Choose File
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="canvas-stat">v13 · preview</div>
+        </main>
+      </div>
+      <div class="kb-hints">Multi-lane labels around the artwork <kbd>🏷</kbd></div>
+    </div>
+  </div>
+</div>
+
+<div class="floating-color-picker" id="floatingColorPicker">
+  <div class="floating-picker-header">
+    <div class="floating-picker-title">Choose color</div>
+    <button class="floating-picker-close" id="closeFloatingPicker" type="button">×</button>
+  </div>
+  <div class="floating-color-display" id="floatingColorDisplay"></div>
+  <input type="text" class="floating-hex-input" id="floatingHexInput" placeholder="#8b4513">
+  <input type="color" class="native-color-input" id="nativeColorInput" value="#000000">
+  <div class="floating-color-presets" id="floatingColorPresets"></div>
+</div>
+
+<div class="gallery-scrim" id="galleryScrim"></div>
+<aside class="gallery" id="galleryAside">
+  <div class="gallery-head">
+    <div><div class="gallery-eyebrow">saved · localStorage</div><h2 class="gallery-title">Your gallery</h2></div>
+    <button class="gallery-close" id="closeGalleryBtn" type="button">×</button>
+  </div>
+  <div class="gallery-stats" id="galleryStats">
+    <span class="gallery-stats-count">0 creations</span>
+    <div class="gallery-stats-actions">
+      <button class="gallery-export-all" id="exportAllBtn" type="button" disabled>⤓ Export all .zip</button>
+      <button class="gallery-refresh" id="refreshGalleryBtn" type="button">↻</button>
+    </div>
+  </div>
+  <div class="gallery-list" id="galleryList"><div class="gallery-empty">loading…</div></div>
+</aside>
+
+<script src="static/app.js?v=3"></script>
+<script src="static/home.js?v=3"></script>
+<script src="static/gallery.js?v=2"></script>
+</body>
+</html>

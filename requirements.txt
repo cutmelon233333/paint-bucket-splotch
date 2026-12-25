@@ -1,0 +1,7 @@
+Flask>=3.0.0
+# v13 visual region detection (raster flood-fill)
+cairosvg>=2.7.0
+Pillow>=10.0.0
+numpy>=1.24.0
+scipy>=1.10.0
+scikit-image>=0.21.0
